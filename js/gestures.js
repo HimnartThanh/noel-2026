@@ -42,9 +42,13 @@
       this.candidateGesture = null;
       this.candidateFrames = 0;
 
-      // Rolling 2-hand separation buffer for PART_OUTWARD sweep
+      // Rolling 2-hand separation buffer for PART_OUTWARD sweep & CLAP_JOIN
       this.sepHistory = [];
       this.lastPartTrigger = 0;
+      this.lastClapTrigger = 0;
+      this.lastTwoHandSep = 1.0;
+      this.lastTwoHandTime = 0;
+      this.closingFast = false;
       this.lastPeaceTrigger = 0;
       this.lastGiftOpenTrigger = 0;
 
@@ -226,27 +230,55 @@
         const a2 = this.analyzeHand(h2);
 
         const idxDist = dist2D(h1[8], h2[8]);
+        const midDist = dist2D(h1[12], h2[12]);
         const thumbDist = dist2D(h1[4], h2[4]);
         const wristDist = dist2D(h1[0], h2[0]);
         const palmDist = dist2D(h1[9], h2[9]);
+        const sep = Math.abs(h1[9].x - h2[9].x);
 
-        // 1. HEART (index + thumb tips touching, wrists apart)
-        if (idxDist < 0.13 && thumbDist < 0.15 && wristDist > 0.17) {
+        // Track separation history (last 550ms) for both inward clap & outward sweep
+        this.sepHistory.push({ t: now, sep });
+        while (this.sepHistory.length > 0 && now - this.sepHistory[0].t > 550) {
+          this.sepHistory.shift();
+        }
+        let minRecent = sep;
+        let maxRecent = sep;
+        for (const item of this.sepHistory) {
+          if (item.sep < minRecent) minRecent = item.sep;
+          if (item.sep > maxRecent) maxRecent = item.sep;
+        }
+        this.lastTwoHandSep = sep;
+        this.lastTwoHandTime = now;
+        this.closingFast = maxRecent - sep > 0.10;
+
+        // 1. HEART (index + thumb tips touching, wrists spaced apart)
+        if (idxDist < 0.13 && thumbDist < 0.15 && wristDist > 0.21) {
           this.resetPinch();
           this.sepHistory = [];
+          this.closingFast = false;
           this.onStatus('Thả Tim');
-          if (this.confirmGesture('HEART', 5)) {
+          if (this.confirmGesture('HEART', 4)) {
             this.onState('HEART');
           }
           return;
         }
 
-        // 2. CLAP_JOIN (2 hands joined together -> EXPLODE 15-photo spiral)
-        if (palmDist < 0.14 && wristDist < 0.17) {
+        // 2. CLAP_JOIN (2 hands joined together OR fast inward clap -> EXPLODE 17 items)
+        const staticJoin =
+          (palmDist < 0.22 && wristDist < 0.28) ||
+          (midDist < 0.14 && palmDist < 0.25 && wristDist < 0.28);
+        const dynamicClap = maxRecent - sep > 0.13 && sep < 0.28;
+
+        if (staticJoin || dynamicClap) {
           this.resetPinch();
-          this.sepHistory = [];
           this.onStatus('Chập 2 tay • Vũ trụ ảnh');
-          if (this.confirmGesture('CLAP_JOIN', 5)) {
+          if (
+            now - this.lastClapTrigger > 1000 &&
+            (dynamicClap || this.confirmGesture('CLAP_JOIN', 2))
+          ) {
+            this.lastClapTrigger = now;
+            this.sepHistory = [];
+            this.closingFast = false;
             this.onState('EXPLODE');
           }
           return;
@@ -255,18 +287,13 @@
         // 3. PART_OUTWARD (2 hands open sweeping outward -> GIFTS)
         if (a1.fourCount >= 3 && a2.fourCount >= 3) {
           this.resetPinch();
-          const sep = Math.abs(h1[9].x - h2[9].x);
-          this.sepHistory.push({ t: now, sep });
-          // Keep last 480ms
-          while (this.sepHistory.length > 0 && now - this.sepHistory[0].t > 480) {
-            this.sepHistory.shift();
-          }
-          let minRecent = sep;
-          for (const item of this.sepHistory) {
-            if (item.sep < minRecent) minRecent = item.sep;
-          }
           const deltaSep = sep - minRecent;
-          if (deltaSep > 0.18 && sep > 0.40 && now - this.lastPartTrigger > 1500) {
+          if (
+            now - this.lastClapTrigger > 1200 &&
+            deltaSep > 0.17 &&
+            sep > 0.38 &&
+            now - this.lastPartTrigger > 1500
+          ) {
             this.lastPartTrigger = now;
             this.sepHistory = [];
             this.onStatus('Rẽ 2 bên • Đống quà');
@@ -276,9 +303,22 @@
           this.onStatus('Xòe 2 tay gạt ra 2 bên...');
           return;
         }
-
-        this.sepHistory = [];
       } else {
+        // Clap-occlusion catch: when 2 clapping palms touch, MediaPipe often merges them into 1 hand
+        if (
+          now - this.lastTwoHandTime < 350 &&
+          this.lastTwoHandSep < 0.26 &&
+          this.closingFast &&
+          now - this.lastClapTrigger > 1200
+        ) {
+          this.lastClapTrigger = now;
+          this.closingFast = false;
+          this.sepHistory = [];
+          this.resetPinch();
+          this.onStatus('Chập 2 tay • Vũ trụ ảnh');
+          this.onState('EXPLODE');
+          return;
+        }
         this.sepHistory = [];
       }
 
