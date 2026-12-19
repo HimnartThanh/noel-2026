@@ -1549,16 +1549,28 @@
         }
       } else if (this.state === 'PHOTO') {
         const focusIdx = this.pinnedPhotoIndex !== null ? this.pinnedPhotoIndex : this.selectedIndex;
-        const zoomZ = this.camera.position.z - 42;
-        const zoomScale = this.isMobile ? 2.15 : 2.55;
+        const zoomDist = 44;
+        const zoomZ = this.camera.position.z - zoomDist;
+        const visH = 2 * zoomDist * Math.tan((this.camera.fov * Math.PI) / 360);
+        const visW = visH * this.camera.aspect;
+        const maxAllowedH = visH * 0.60;
+        const maxAllowedW = visW * 0.80;
+        const centerY = this.camera.position.y + 2.2;
 
         for (let i = 0; i < count; i++) {
           const mesh = this.photoMeshes[i];
           mesh.visible = true;
           if (i === focusIdx) {
-            mesh.position.lerp(new THREE.Vector3(0, 1, zoomZ), 0.12);
-            mesh.scale.lerp(new THREE.Vector3(zoomScale, zoomScale, zoomScale), 0.12);
-            mesh.lookAt(this.camera.position);
+            const aspect = mesh.userData.aspect || 1;
+            const cardW = (aspect >= 1 ? 10.5 : 10.5 * aspect) + 0.8;
+            const cardH = (aspect >= 1 ? 10.5 / aspect : 10.5) + 0.8;
+            const zoomScale = Math.min(maxAllowedH / cardH, maxAllowedW / cardW, 2.65);
+
+            mesh.position.lerp(new THREE.Vector3(0, centerY, zoomZ), 0.14);
+            mesh.scale.lerp(new THREE.Vector3(zoomScale, zoomScale, zoomScale), 0.14);
+            mesh.rotation.x *= 0.82;
+            mesh.rotation.y *= 0.82;
+            mesh.rotation.z *= 0.82;
           } else {
             mesh.scale.lerp(new THREE.Vector3(0.28, 0.28, 0.28), 0.1);
           }
