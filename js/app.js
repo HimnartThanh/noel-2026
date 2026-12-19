@@ -162,9 +162,11 @@
     }
 
     bindUI() {
-      // Start screen buttons
+      // Start screen button
       this.el.btnStartCam.addEventListener('click', () => this.beginExperience(true));
-      this.el.btnStartNoCam.addEventListener('click', () => this.beginExperience(false));
+      if (this.el.btnStartNoCam) {
+        this.el.btnStartNoCam.addEventListener('click', () => this.beginExperience(false));
+      }
 
       // Music & Theme
       this.el.btnMusic.addEventListener('click', async () => {
