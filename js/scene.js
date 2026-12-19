@@ -1159,10 +1159,10 @@
     }
 
     // ========================================================================
-    // MAGIC WAND STARDUST TRAIL
+    // MAGIC WAND STARDUST TRAIL (VIVID FOREGROUND RIBBON + GLOWING TIP ORB)
     // ========================================================================
     initWandTrail() {
-      this.wandPoolSize = this.isMobile ? 220 : 420;
+      this.wandPoolSize = this.isMobile ? 450 : 900;
       const pos = new Float32Array(this.wandPoolSize * 3);
       const col = new Float32Array(this.wandPoolSize * 3);
       const sizes = new Float32Array(this.wandPoolSize);
@@ -1171,13 +1171,16 @@
 
       this.wandVel = new Float32Array(this.wandPoolSize * 3);
       this.wandLife = new Float32Array(this.wandPoolSize);
+      this.wandMaxLife = new Float32Array(this.wandPoolSize);
       this.wandCursor = 0;
+      this.lastWandPos = null;
+      this.wandActiveTimer = 0;
 
       for (let i = 0; i < this.wandPoolSize; i++) {
         pos[i * 3 + 1] = -9999;
         sizes[i] = 0;
         phases[i] = Math.random() * Math.PI * 2;
-        kinds[i] = i % 2 === 0 ? 1.0 : 0.0;
+        kinds[i] = i % 3 === 0 ? 0.0 : 1.0;
       }
 
       const geo = new THREE.BufferGeometry();
@@ -1204,44 +1207,81 @@
       this.wandPoints = new THREE.Points(geo, this.wandMat);
       this.wandPoints.frustumCulled = false;
       this.scene.add(this.wandPoints);
+
+      // Glowing live Magic Wand tip orb so fingertip/cursor position is unmistakable
+      const tipTex = createRadialSpriteTexture('rgba(255,250,210,1)', 'rgba(255,215,120,0.45)');
+      this.wandTipMat = new THREE.SpriteMaterial({
+        map: tipTex,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      this.wandTipSprite = new THREE.Sprite(this.wandTipMat);
+      this.wandTipSprite.scale.set(11, 11, 1);
+      this.wandTipSprite.visible = false;
+      this.scene.add(this.wandTipSprite);
     }
 
     emitWandSpark(normX, normY) {
-      // Unproject normalized screen coords (0..1) onto z = 25 plane
+      // Unproject onto foreground plane clearly in front of the tree & photos
+      const targetZ = this.camera.position.z - 55;
       const ndcX = normX * 2 - 1;
       const ndcY = -(normY * 2 - 1);
       const vec = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(this.camera);
       const dir = vec.sub(this.camera.position).normalize();
-      const t = (25 - this.camera.position.z) / dir.z;
+      const t = (targetZ - this.camera.position.z) / dir.z;
       const worldPos = this.camera.position.clone().add(dir.multiplyScalar(t));
+
+      this.wandTipSprite.position.copy(worldPos);
+      this.wandTipSprite.visible = true;
+      this.wandActiveTimer = 0.28;
 
       const pos = this.wandPoints.geometry.attributes.position.array;
       const col = this.wandPoints.geometry.attributes.aColor.array;
       const sizes = this.wandPoints.geometry.attributes.aSize.array;
 
-      const emitCount = this.isMobile ? 4 : 7;
-      for (let k = 0; k < emitCount; k++) {
-        const idx = this.wandCursor;
-        this.wandCursor = (this.wandCursor + 1) % this.wandPoolSize;
-        const i3 = idx * 3;
+      const white = new THREE.Color('#FFFFFF');
+      const brightGold = new THREE.Color('#FFE89E');
 
-        pos[i3] = worldPos.x + (Math.random() - 0.5) * 2.2;
-        pos[i3 + 1] = worldPos.y + (Math.random() - 0.5) * 2.2;
-        pos[i3 + 2] = worldPos.z + (Math.random() - 0.5) * 2.2;
+      // Interpolate between previous and current wand point for a silky continuous ribbon
+      const prev = this.lastWandPos;
+      const steps = prev && prev.distanceTo(worldPos) < 40 ? (this.isMobile ? 3 : 4) : 1;
+      const perStep = this.isMobile ? 2 : 3;
 
-        this.wandVel[i3] = (Math.random() - 0.5) * 0.16;
-        this.wandVel[i3 + 1] = -0.05 - Math.random() * 0.12;
-        this.wandVel[i3 + 2] = (Math.random() - 0.5) * 0.12;
+      for (let s = 1; s <= steps; s++) {
+        const frac = s / steps;
+        const bx = prev && steps > 1 ? prev.x + (worldPos.x - prev.x) * frac : worldPos.x;
+        const by = prev && steps > 1 ? prev.y + (worldPos.y - prev.y) * frac : worldPos.y;
+        const bz = prev && steps > 1 ? prev.z + (worldPos.z - prev.z) * frac : worldPos.z;
 
-        const c = k % 3 === 0 ? this.currColors.star : this.currColors.primary;
-        col[i3] = c.r;
-        col[i3 + 1] = c.g;
-        col[i3 + 2] = c.b;
+        for (let k = 0; k < perStep; k++) {
+          const idx = this.wandCursor;
+          this.wandCursor = (this.wandCursor + 1) % this.wandPoolSize;
+          const i3 = idx * 3;
 
-        sizes[idx] = 2.6 + Math.random() * 2.4;
-        this.wandLife[idx] = 0.75 + Math.random() * 0.45;
+          pos[i3] = bx + (Math.random() - 0.5) * 1.6;
+          pos[i3 + 1] = by + (Math.random() - 0.5) * 1.6;
+          pos[i3 + 2] = bz + (Math.random() - 0.5) * 1.2;
+
+          this.wandVel[i3] = (Math.random() - 0.5) * 0.11;
+          this.wandVel[i3 + 1] = -0.04 - Math.random() * 0.08;
+          this.wandVel[i3 + 2] = (Math.random() - 0.5) * 0.08;
+
+          const c = k === 0 ? white : k === 1 ? brightGold : this.currColors.primary;
+          col[i3] = c.r;
+          col[i3 + 1] = c.g;
+          col[i3 + 2] = c.b;
+
+          const maxL = 1.7 + Math.random() * 0.85;
+          this.wandMaxLife[idx] = maxL;
+          this.wandLife[idx] = maxL;
+          sizes[idx] = 5.5 + Math.random() * 4.0;
+        }
       }
 
+      this.lastWandPos = worldPos.clone();
       this.wandPoints.geometry.attributes.position.needsUpdate = true;
       this.wandPoints.geometry.attributes.aColor.needsUpdate = true;
       this.wandPoints.geometry.attributes.aSize.needsUpdate = true;
@@ -1685,6 +1725,15 @@
     }
 
     updateWandTrail(dt) {
+      if (this.wandActiveTimer > 0) {
+        this.wandActiveTimer = Math.max(0, this.wandActiveTimer - dt);
+        this.wandTipMat.opacity = Math.min(0.95, (this.wandActiveTimer / 0.28) * 0.95);
+        if (this.wandActiveTimer <= 0) {
+          this.wandTipSprite.visible = false;
+          this.lastWandPos = null;
+        }
+      }
+
       const pos = this.wandPoints.geometry.attributes.position.array;
       const sizes = this.wandPoints.geometry.attributes.aSize.array;
       const step = dt * 60;
@@ -1702,7 +1751,8 @@
           pos[i3] += this.wandVel[i3] * step;
           pos[i3 + 1] += this.wandVel[i3 + 1] * step;
           pos[i3 + 2] += this.wandVel[i3 + 2] * step;
-          sizes[i] = 4.2 * Math.min(1, this.wandLife[i]);
+          const frac = this.wandLife[i] / Math.max(0.1, this.wandMaxLife[i]);
+          sizes[i] = (2.5 + 6.5 * frac) * Math.min(1, frac * 2.2);
         }
       }
       if (anyAlive) {

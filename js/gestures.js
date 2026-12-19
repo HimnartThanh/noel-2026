@@ -131,8 +131,13 @@
         return dist2D(lm[tipIdx], wrist) / Math.max(0.02, dist2D(lm[pipIdx], wrist)) > 1.14;
       };
 
-      const index = isExt(8, 6);
-      const middle = isExt(12, 10);
+      const indexLen = dist2D(lm[8], wrist);
+      const middleLen = dist2D(lm[12], wrist);
+      const indexRatio = indexLen / Math.max(0.02, dist2D(lm[6], wrist));
+      const middleRatio = middleLen / Math.max(0.02, dist2D(lm[10], wrist));
+
+      const index = indexRatio > 1.14;
+      const middle = middleRatio > 1.14;
       const ring = isExt(16, 14);
       const pinky = isExt(20, 18);
       const thumbExtended =
@@ -155,6 +160,10 @@
         middle,
         ring,
         pinky,
+        indexLen,
+        middleLen,
+        indexRatio,
+        middleRatio,
         thumbExtended,
         thumbUp,
         pinching,
@@ -376,8 +385,8 @@
         return;
       }
 
-      // 4. PEACE (index + middle up, ring + pinky curled) -> Fireworks + Theme
-      if (a.index && a.middle && !a.ring && !a.pinky) {
+      // 4. PEACE (index + middle genuinely raised, ring + pinky curled) -> Fireworks + Theme
+      if (a.index && a.middle && !a.ring && !a.pinky && a.middleLen >= a.indexLen * 0.85) {
         this.onStatus('Chữ V • Pháo hoa & Đổi màu');
         if (this.confirmGesture('PEACE', 4) && now - this.lastPeaceTrigger > 1800) {
           this.lastPeaceTrigger = now;
@@ -386,8 +395,8 @@
         return;
       }
 
-      // 5. POINT (1 index finger up) -> Magic Wand Stardust Trail
-      if (a.index && !a.middle && !a.ring && !a.pinky) {
+      // 5. POINT (1 index finger up, tolerating loosely curled middle finger) -> Magic Wand Trail
+      if (a.index && !a.ring && !a.pinky && (!a.middle || a.indexLen > a.middleLen * 1.15)) {
         this.onStatus('Đũa phép • Bụi ánh sáng');
         this.onWandMove(1 - lm[8].x, lm[8].y);
         return;
