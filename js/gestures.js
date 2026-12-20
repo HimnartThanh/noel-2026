@@ -37,6 +37,12 @@
       this.hands = null;
       this.camera = null;
       this.running = false;
+      this.paused = false;
+      this.lastInferTime = 0;
+      this.inferBusy = false;
+      this.isMobile =
+        window.innerWidth < 768 ||
+        (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
 
       // Stability debounce
       this.candidateGesture = null;
@@ -81,7 +87,7 @@
         });
         this.hands.setOptions({
           maxNumHands: 2,
-          modelComplexity: 1,
+          modelComplexity: this.isMobile ? 0 : 1,
           minDetectionConfidence: 0.6,
           minTrackingConfidence: 0.6
         });
@@ -89,8 +95,15 @@
 
         this.camera = new Camera(this.videoEl, {
           onFrame: async () => {
-            if (this.running && this.hands) {
+            if (!this.running || !this.hands || this.paused || this.inferBusy) return;
+            const now = performance.now();
+            if (now - this.lastInferTime < 60) return;
+            this.lastInferTime = now;
+            this.inferBusy = true;
+            try {
               await this.hands.send({ image: this.videoEl });
+            } finally {
+              this.inferBusy = false;
             }
           },
           width: 320,
@@ -110,6 +123,8 @@
 
     stop() {
       this.running = false;
+      this.paused = false;
+      this.inferBusy = false;
       if (this.camera && typeof this.camera.stop === 'function') {
         try { this.camera.stop(); } catch (_) {}
       }
@@ -120,6 +135,19 @@
       }
       this.resetPinch();
       this.onStatus('Camera đã tắt');
+    }
+
+    setPaused(paused) {
+      this.paused = Boolean(paused);
+      if (this.paused) {
+        this.candidateGesture = null;
+        this.candidateFrames = 0;
+        this.sepHistory = [];
+        this.resetPinch();
+        this.onStatus('Tạm dừng cử chỉ');
+      } else if (this.running) {
+        this.onStatus('Camera sẵn sàng');
+      }
     }
 
     analyzeHand(lm) {
@@ -212,7 +240,7 @@
     }
 
     handleResults(results) {
-      if (!this.running) return;
+      if (!this.running || this.paused) return;
       this.drawPreview(results);
 
       const hands = results.multiHandLandmarks || [];

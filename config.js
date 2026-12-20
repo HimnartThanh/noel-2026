@@ -15,23 +15,23 @@ window.NOEL_CONFIG = {
   // 1. 17 ẢNH & VIDEO NGẮN KỶ NIỆM CỦA GÂU & MEOW (Tự giữ đúng tỷ lệ gốc!)
   // ==========================================================================
   photos: [
-    './photos/photo01.jpg',
-    './photos/photo02.jpg',
+    './photos/photo01.webp',
+    './photos/photo02.webp',
     './photos/video01.mp4',
-    './photos/photo03.jpg',
-    './photos/photo04.jpg',
+    './photos/photo03.webp',
+    './photos/photo04.webp',
     './photos/video02.mp4',
-    './photos/photo05.jpeg',
-    './photos/photo06.jpeg',
-    './photos/photo07.jpeg',
+    './photos/photo05.webp',
+    './photos/photo06.webp',
+    './photos/photo07.webp',
     './photos/video03.mp4',
-    './photos/photo08.jpeg',
-    './photos/photo09.jpeg',
+    './photos/photo08.webp',
+    './photos/photo09.webp',
     './photos/video04.mp4',
-    './photos/photo10.jpeg',
-    './photos/photo11.jpeg',
+    './photos/photo10.webp',
+    './photos/photo11.webp',
     './photos/video05.mp4',
-    './photos/photo12.jpg'
+    './photos/photo12.webp'
   ],
 
   // ==========================================================================

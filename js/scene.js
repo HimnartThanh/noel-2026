@@ -184,6 +184,12 @@
 
       this.raycaster = new THREE.Raycaster();
       this.pointerVec = new THREE.Vector2();
+      this._vPos = new THREE.Vector3();
+      this._vScale = new THREE.Vector3();
+      this.videosUnlocked = false;
+      this.activeVideoMesh = null;
+      this.hoveredTarget = null;
+      this.treeHoldProgress = 0;
 
       this.initRenderer();
       this.initLights();
@@ -196,6 +202,7 @@
       this.initTitles();
       this.initPhotos();
       this.initGiftCluster();
+      this.initTreeInteractions();
       this.initFireworks();
       this.initWandTrail();
 
@@ -218,7 +225,7 @@
         powerPreference: 'high-performance'
       });
       this.renderer.setSize(w, h);
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2));
       this.container.appendChild(this.renderer.domElement);
     }
 
@@ -253,7 +260,7 @@
       this.camera.updateProjectionMatrix();
 
       this.renderer.setSize(w, h);
-      const pr = Math.min(window.devicePixelRatio || 1, 2);
+      const pr = Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2);
       this.renderer.setPixelRatio(pr);
 
       const updateUniformPR = (mat) => {
@@ -747,8 +754,32 @@
     }
 
     // ========================================================================
-    // DYNAMIC 17 PHOTOS & SHORT VIDEOS (NATURAL ASPECT RATIO + GOLD BORDER)
+    // DYNAMIC 17 PHOTOS & SHORT VIDEOS (POSTER-FIRST LAZY VIDEO + GOLD BORDER)
     // ========================================================================
+    createVideoBadgeTexture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 128;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = 'rgba(10, 11, 18, 0.78)';
+      ctx.beginPath();
+      ctx.arc(64, 64, 52, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(242, 207, 126, 0.9)';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      ctx.fillStyle = '#ffe8ad';
+      ctx.beginPath();
+      ctx.moveTo(50, 40);
+      ctx.lineTo(90, 64);
+      ctx.lineTo(50, 88);
+      ctx.closePath();
+      ctx.fill();
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.minFilter = THREE.LinearFilter;
+      return tex;
+    }
+
     initPhotos() {
       this.photoMeshes = [];
       this.videoElements = [];
@@ -756,6 +787,7 @@
       const photos = this.config.photos || [];
       const maxSide = 10.5;
       const borderMargin = 0.40;
+      const videoBadgeTex = this.createVideoBadgeTexture();
 
       const goldBorderMat = new THREE.MeshBasicMaterial({
         color: 0xe8c468,
@@ -777,6 +809,9 @@
         borderPlane.geometry.dispose();
         borderPlane.geometry = new THREE.PlaneGeometry(w + borderMargin * 2, h + borderMargin * 2);
         group.userData.aspect = aspect;
+        if (group.userData.badgeMesh) {
+          group.userData.badgeMesh.position.set(w * 0.5 - 1.15, -h * 0.5 + 1.15, 0.08);
+        }
       };
 
       photos.forEach((src, index) => {
@@ -803,33 +838,65 @@
           index,
           photoPlane,
           borderPlane,
+          badgeMesh: null,
           aspect: 1,
-          video: null
+          isVideo: false,
+          video: null,
+          videoSrc: null,
+          videoLoaded: false,
+          videoTex: null,
+          posterTex: null
         };
 
         if (/\.(mp4|webm|mov)$/i.test(src)) {
+          const posterSrc = src.replace(/\.[^.]+$/, '.poster.webp');
+          const badgeMat = new THREE.MeshBasicMaterial({
+            map: videoBadgeTex,
+            transparent: true,
+            depthWrite: false
+          });
+          const badgeMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7), badgeMat);
+          badgeMesh.position.set(maxSide * 0.5 - 1.15, -maxSide * 0.5 + 1.15, 0.08);
+          group.add(badgeMesh);
+
           const video = document.createElement('video');
-          video.src = src;
           video.loop = true;
           video.muted = true;
           video.playsInline = true;
           video.setAttribute('playsinline', '');
           video.setAttribute('muted', '');
-          video.preload = 'auto';
+          video.preload = 'none';
           video.crossOrigin = 'anonymous';
 
-          const videoTex = new THREE.VideoTexture(video);
-          videoTex.minFilter = THREE.LinearFilter;
-          videoTex.magFilter = THREE.LinearFilter;
-          photoMat.map = videoTex;
-          photoMat.needsUpdate = true;
+          group.userData.isVideo = true;
+          group.userData.video = video;
+          group.userData.videoSrc = src;
+          group.userData.badgeMesh = badgeMesh;
+          this.videoElements.push(video);
+
+          loader.load(
+            posterSrc,
+            (tex) => {
+              tex.minFilter = THREE.LinearFilter;
+              tex.magFilter = THREE.LinearFilter;
+              group.userData.posterTex = tex;
+              if (!group.userData.videoTex || video.paused) {
+                photoMat.map = tex;
+                photoMat.needsUpdate = true;
+              }
+              if (tex.image) {
+                resizeCardToAspect(group, photoPlane, borderPlane, tex.image.width, tex.image.height);
+              }
+            },
+            undefined,
+            () => {
+              // Fallback: if poster missing, aspect updates when video metadata loads
+            }
+          );
 
           video.addEventListener('loadedmetadata', () => {
             resizeCardToAspect(group, photoPlane, borderPlane, video.videoWidth, video.videoHeight);
           });
-
-          group.userData.video = video;
-          this.videoElements.push(video);
         } else {
           loader.load(
             src,
@@ -855,30 +922,66 @@
     }
 
     unlockVideos() {
+      this.videosUnlocked = true;
       this.syncVideoPlayback();
     }
 
-    syncVideoPlayback() {
-      if (!this.videoElements || this.videoElements.length === 0) return;
-      if (this.state === 'EXPLODE') {
-        for (const v of this.videoElements) {
-          v.play().catch(() => {});
-        }
-      } else if (this.state === 'PHOTO') {
-        const focusIdx = this.pinnedPhotoIndex !== null ? this.pinnedPhotoIndex : this.selectedIndex;
-        const focusMesh = this.photoMeshes[focusIdx];
-        const focusVideo = focusMesh ? focusMesh.userData.video : null;
-        for (const v of this.videoElements) {
-          if (v === focusVideo) {
-            v.play().catch(() => {});
-          } else {
-            v.pause();
+    activateVideoForMesh(targetMesh) {
+      this.activeVideoMesh = targetMesh && targetMesh.userData && targetMesh.userData.isVideo ? targetMesh : null;
+
+      for (const m of this.photoMeshes) {
+        const ud = m.userData;
+        if (!ud || !ud.isVideo || !ud.video) continue;
+
+        if (m === this.activeVideoMesh) {
+          const v = ud.video;
+          if (!ud.videoLoaded && ud.videoSrc) {
+            ud.videoLoaded = true;
+            v.src = ud.videoSrc;
+            v.load();
+            const vt = new THREE.VideoTexture(v);
+            vt.minFilter = THREE.LinearFilter;
+            vt.magFilter = THREE.LinearFilter;
+            ud.videoTex = vt;
+
+            const showVideoFrame = () => {
+              if (this.activeVideoMesh === m && ud.videoTex) {
+                ud.photoPlane.material.map = ud.videoTex;
+                ud.photoPlane.material.needsUpdate = true;
+                if (ud.badgeMesh) ud.badgeMesh.visible = false;
+              }
+            };
+            v.addEventListener('playing', showVideoFrame);
+            v.addEventListener('loadeddata', showVideoFrame);
           }
+
+          if (v.readyState >= 2 && ud.videoTex) {
+            ud.photoPlane.material.map = ud.videoTex;
+            ud.photoPlane.material.needsUpdate = true;
+            if (ud.badgeMesh) ud.badgeMesh.visible = false;
+          }
+          v.play().catch(() => {});
+        } else {
+          if (!ud.video.paused) ud.video.pause();
+          if (ud.posterTex && ud.photoPlane.material.map !== ud.posterTex) {
+            ud.photoPlane.material.map = ud.posterTex;
+            ud.photoPlane.material.needsUpdate = true;
+          }
+          if (ud.badgeMesh) ud.badgeMesh.visible = true;
         }
+      }
+    }
+
+    syncVideoPlayback() {
+      if (!this.photoMeshes || this.photoMeshes.length === 0) return;
+      if (this.state === 'PHOTO') {
+        const focusIdx = this.pinnedPhotoIndex !== null ? this.pinnedPhotoIndex : this.selectedIndex;
+        this.activateVideoForMesh(this.photoMeshes[focusIdx] || null);
+      } else if (this.state === 'EXPLODE') {
+        const focusIdx = this.selectedIndex;
+        this.activateVideoForMesh(this.photoMeshes[focusIdx] || null);
       } else {
-        for (const v of this.videoElements) {
-          v.pause();
-        }
+        this.activateVideoForMesh(null);
       }
     }
 
@@ -1052,10 +1155,81 @@
     }
 
     // ========================================================================
+    // DIRECT-MANIPULATION 3D HIT TARGETS & GLOWING MINI GIFTS UNDER TREE
+    // ========================================================================
+    initTreeInteractions() {
+      const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+
+      this.starHitMesh = new THREE.Mesh(new THREE.SphereGeometry(12, 12, 12), hitMat);
+      this.starHitMesh.position.set(0, 53.5, 0);
+      this.scene.add(this.starHitMesh);
+
+      this.treeHitMesh = new THREE.Mesh(new THREE.ConeGeometry(43, 82, 16), hitMat);
+      this.treeHitMesh.position.set(0, 6, 0);
+      this.scene.add(this.treeHitMesh);
+
+      this.centerHitMesh = new THREE.Mesh(new THREE.SphereGeometry(34, 12, 12), hitMat);
+      this.centerHitMesh.position.set(0, 2, 0);
+      this.scene.add(this.centerHitMesh);
+
+      this.baseGiftsHitMesh = new THREE.Mesh(new THREE.BoxGeometry(40, 20, 32), hitMat);
+      this.baseGiftsHitMesh.position.set(0, -40, 22);
+      this.scene.add(this.baseGiftsHitMesh);
+
+      // Visible glowing mini gifts inviting tap at the front base of the tree
+      this.treeBaseGifts = new THREE.Group();
+
+      const gCenter = this.createGiftBoxMesh(8.5, 7.5, 8.5, 0xb81d2c, 0xf2cf7e, false);
+      gCenter.position.set(0, -45.5, 24);
+      gCenter.rotation.y = 0.25;
+      this.treeBaseGifts.add(gCenter);
+
+      const gLeft = this.createGiftBoxMesh(6.5, 6.2, 6.5, 0x1e6b43, 0xf2cf7e, false);
+      gLeft.position.set(-10.5, -45.5, 20);
+      gLeft.rotation.y = -0.35;
+      this.treeBaseGifts.add(gLeft);
+
+      const gRight = this.createGiftBoxMesh(6.8, 5.8, 6.8, 0xf5ecd8, 0xb81d2c, false);
+      gRight.position.set(10.2, -45.5, 19.5);
+      gRight.rotation.y = 0.45;
+      this.treeBaseGifts.add(gRight);
+
+      const glowTex = createRadialSpriteTexture('rgba(255,232,173,0.85)', 'rgba(242,207,126,0.18)');
+      this.baseGiftsGlowMat = new THREE.SpriteMaterial({
+        map: glowTex,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      this.baseGiftsGlow = new THREE.Sprite(this.baseGiftsGlowMat);
+      this.baseGiftsGlow.position.set(0, -41.5, 22);
+      this.baseGiftsGlow.scale.set(28, 20, 1);
+      this.treeBaseGifts.add(this.baseGiftsGlow);
+
+      this.scene.add(this.treeBaseGifts);
+    }
+
+    setHoveredTarget(targetType) {
+      this.hoveredTarget = targetType || null;
+    }
+
+    setTreeHoldProgress(progress) {
+      this.treeHoldProgress = Math.max(0, Math.min(1, progress));
+    }
+
+    nudgeTree(deltaRadians) {
+      if (this.mainPoints) {
+        this.mainPoints.rotation.y += deltaRadians;
+        if (this.ribbonPoints) this.ribbonPoints.rotation.y = this.mainPoints.rotation.y;
+      }
+    }
+
+    // ========================================================================
     // FIREWORKS & GIFT SPARKLE BURST SYSTEM
     // ========================================================================
     initFireworks() {
-      this.fwPoolSize = this.isMobile ? 480 : 900;
+      this.fwPoolSize = this.isMobile ? 720 : 1450;
       const pos = new Float32Array(this.fwPoolSize * 3);
       const col = new Float32Array(this.fwPoolSize * 3);
       const sizes = new Float32Array(this.fwPoolSize);
@@ -1065,13 +1239,22 @@
       this.fwVel = new Float32Array(this.fwPoolSize * 3);
       this.fwLife = new Float32Array(this.fwPoolSize);
       this.fwMaxLife = new Float32Array(this.fwPoolSize);
+      this.fwBaseSize = new Float32Array(this.fwPoolSize);
+      this.fwDrag = new Float32Array(this.fwPoolSize);
+      this.fwGravity = new Float32Array(this.fwPoolSize);
       this.fwCursor = 0;
+      this.fwRockets = [];
+      this._fwHeadColor = new THREE.Color('#FFFDF5');
+      this._fwTrailColors = [new THREE.Color('#FFE29A'), new THREE.Color('#FFAA4C')];
 
       for (let i = 0; i < this.fwPoolSize; i++) {
         pos[i * 3 + 1] = -9999;
         sizes[i] = 0;
         phases[i] = Math.random() * Math.PI * 2;
         kinds[i] = 1.0;
+        this.fwBaseSize[i] = 4.6;
+        this.fwDrag[i] = 0.972;
+        this.fwGravity[i] = 0.014;
       }
 
       const geo = new THREE.BufferGeometry();
@@ -1086,7 +1269,7 @@
         fragmentShader: FRAGMENT_SHADER,
         uniforms: {
           uTime: { value: 0 },
-          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2) },
           uBeat: { value: 0 },
           uOpacity: { value: 1.0 }
         },
@@ -1100,36 +1283,51 @@
       this.scene.add(this.fwPoints);
     }
 
-    spawnBurst(origin, count, colorList, speedRange, upwardBias) {
+    emitFwParticle(x, y, z, vx, vy, vz, color, size, life, drag, gravity) {
       const pos = this.fwPoints.geometry.attributes.position.array;
       const col = this.fwPoints.geometry.attributes.aColor.array;
       const sizes = this.fwPoints.geometry.attributes.aSize.array;
 
+      const idx = this.fwCursor;
+      this.fwCursor = (this.fwCursor + 1) % this.fwPoolSize;
+      const i3 = idx * 3;
+
+      pos[i3] = x;
+      pos[i3 + 1] = y;
+      pos[i3 + 2] = z;
+
+      this.fwVel[i3] = vx;
+      this.fwVel[i3 + 1] = vy;
+      this.fwVel[i3 + 2] = vz;
+
+      col[i3] = color.r;
+      col[i3 + 1] = color.g;
+      col[i3 + 2] = color.b;
+
+      sizes[idx] = size;
+      this.fwBaseSize[idx] = size;
+      this.fwMaxLife[idx] = life;
+      this.fwLife[idx] = life;
+      this.fwDrag[idx] = drag;
+      this.fwGravity[idx] = gravity;
+    }
+
+    spawnBurst(origin, count, colorList, speedRange, upwardBias) {
       for (let i = 0; i < count; i++) {
-        const idx = this.fwCursor;
-        this.fwCursor = (this.fwCursor + 1) % this.fwPoolSize;
-        const i3 = idx * 3;
-
-        pos[i3] = origin.x;
-        pos[i3 + 1] = origin.y;
-        pos[i3 + 2] = origin.z;
-
         const theta = Math.random() * Math.PI * 2;
         const phi = Math.acos(2 * Math.random() - 1);
-        const sp = speedRange[0] + Math.random() * (speedRange[1] - speedRange[0]);
+        // 75% concentrated near outer chrysanthemum shell, 25% inner sparkle core
+        const shellBias = Math.random() < 0.75 ? 0.72 + Math.random() * 0.28 : Math.random() * 0.65;
+        const sp = speedRange[0] + shellBias * (speedRange[1] - speedRange[0]);
 
-        this.fwVel[i3] = Math.sin(phi) * Math.cos(theta) * sp;
-        this.fwVel[i3 + 1] = Math.sin(phi) * Math.sin(theta) * sp + upwardBias;
-        this.fwVel[i3 + 2] = Math.cos(phi) * sp;
+        const vx = Math.sin(phi) * Math.cos(theta) * sp;
+        const vy = Math.sin(phi) * Math.sin(theta) * sp + upwardBias;
+        const vz = Math.cos(phi) * sp;
 
         const c = colorList[Math.floor(Math.random() * colorList.length)];
-        col[i3] = c.r;
-        col[i3 + 1] = c.g;
-        col[i3 + 2] = c.b;
-
-        sizes[idx] = 3.2 + Math.random() * 2.4;
-        this.fwMaxLife[idx] = 0.9 + Math.random() * 0.7;
-        this.fwLife[idx] = this.fwMaxLife[idx];
+        const size = 3.5 + Math.random() * 2.5;
+        const life = 0.95 + Math.random() * 0.7;
+        this.emitFwParticle(origin.x, origin.y, origin.z, vx, vy, vz, c, size, life, 0.968, 0.015);
       }
 
       this.fwPoints.geometry.attributes.position.needsUpdate = true;
@@ -1139,22 +1337,39 @@
 
     launchFireworks() {
       const palette = [
-        this.targetColors.primary,
-        this.targetColors.secondary,
-        this.targetColors.ribbon,
+        this.targetColors.primary.clone(),
+        this.targetColors.secondary.clone(),
+        this.targetColors.ribbon.clone(),
+        new THREE.Color('#FFE8AD'),
         new THREE.Color('#FFFFFF')
       ];
-      const bursts = [
-        { delay: 0, x: -34, y: 34, z: -12 },
-        { delay: 220, x: 32, y: 38, z: -18 },
-        { delay: 460, x: 0, y: 46, z: -8 },
-        { delay: 720, x: -18, y: 24, z: -20 }
+      const startY = -68;
+      const specs = [
+        { delay: 0.0, sx: -22, tx: -36, ty: 38, z: -12, dur: 0.78 },
+        { delay: 0.18, sx: 24, tx: 34, ty: 42, z: -16, dur: 0.82 },
+        { delay: 0.36, sx: 0, tx: 2, ty: 50, z: -8, dur: 0.88 },
+        { delay: 0.58, sx: -12, tx: -20, ty: 28, z: -18, dur: 0.74 },
+        { delay: 0.78, sx: 14, tx: 22, ty: 32, z: -14, dur: 0.76 }
       ];
-      const perBurst = this.isMobile ? 70 : 120;
-      bursts.forEach((b) => {
-        setTimeout(() => {
-          this.spawnBurst(new THREE.Vector3(b.x, b.y, b.z), perBurst, palette, [0.45, 1.35], 0.12);
-        }, b.delay);
+      const perBurst = this.isMobile ? 90 : 150;
+
+      specs.forEach((s) => {
+        const g = (2 * (s.ty - startY)) / (s.dur * s.dur);
+        const vy = g * s.dur;
+        const vx = (s.tx - s.sx) / s.dur;
+        this.fwRockets.push({
+          delay: s.delay,
+          x: s.sx,
+          y: startY,
+          z: s.z,
+          vx,
+          vy,
+          g,
+          elapsed: 0,
+          dur: s.dur,
+          palette,
+          burstCount: perBurst
+        });
       });
     }
 
@@ -1351,13 +1566,33 @@
       this.pointerVec.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       this.raycaster.setFromCamera(this.pointerVec, this.camera);
 
+      if (this.state === 'TREE') {
+        if (this.starHitMesh && this.raycaster.intersectObject(this.starHitMesh, false).length > 0) {
+          return { type: 'star' };
+        }
+        if (
+          this.baseGiftsHitMesh &&
+          (this.raycaster.intersectObject(this.baseGiftsHitMesh, false).length > 0 ||
+            (this.treeBaseGifts && this.raycaster.intersectObjects(this.treeBaseGifts.children, true).length > 0))
+        ) {
+          return { type: 'base-gifts' };
+        }
+        if (this.treeHitMesh && this.raycaster.intersectObject(this.treeHitMesh, false).length > 0) {
+          return { type: 'tree' };
+        }
+        return { type: 'sky' };
+      }
+
       if (this.state === 'EXPLODE' || this.state === 'PHOTO') {
         const planes = this.photoMeshes.map((g) => g.userData.photoPlane);
         const hits = this.raycaster.intersectObjects(planes, false);
         if (hits.length > 0) {
           return { type: 'photo', index: hits[0].object.userData.photoIndex };
         }
-      } else if (this.state === 'GIFTS' && this.giftClusterGroup.visible) {
+        return { type: 'sky' };
+      }
+
+      if (this.state === 'GIFTS' && this.giftClusterGroup.visible) {
         if (this.envelopes && this.envelopes.length > 0) {
           const envHits = this.raycaster.intersectObjects(this.envelopes, true);
           if (envHits.length > 0) {
@@ -1368,15 +1603,44 @@
         if (hits.length > 0) {
           return { type: 'gift' };
         }
+        return { type: 'sky' };
       }
-      return null;
+
+      if (this.state === 'HEART' || this.state === 'SNOWFLAKE') {
+        if (this.centerHitMesh && this.raycaster.intersectObject(this.centerHitMesh, false).length > 0) {
+          return { type: 'center' };
+        }
+        return { type: 'sky' };
+      }
+
+      return { type: 'sky' };
     }
 
     selectPhoto(index) {
       if (index >= 0 && index < this.photoMeshes.length) {
         this.pinnedPhotoIndex = index;
         this.selectedIndex = index;
+        this.syncVideoPlayback();
       }
+    }
+
+    stepPhoto(delta) {
+      const n = this.photoMeshes.length;
+      if (n === 0) return null;
+      const curr = this.pinnedPhotoIndex !== null ? this.pinnedPhotoIndex : this.selectedIndex;
+      const next = (((curr + delta) % n) + n) % n;
+      this.pinnedPhotoIndex = next;
+      this.selectedIndex = next;
+      this.syncVideoPlayback();
+      return this.getPhotoMeta();
+    }
+
+    getPhotoMeta() {
+      const n = this.photoMeshes.length;
+      if (n === 0) return { index: 0, total: 0, isVideo: false };
+      const idx = this.pinnedPhotoIndex !== null ? this.pinnedPhotoIndex : this.selectedIndex;
+      const m = this.photoMeshes[idx];
+      return { index: idx, total: n, isVideo: Boolean(m && m.userData && m.userData.isVideo) };
     }
 
     // ========================================================================
@@ -1479,31 +1743,39 @@
         this.mainPoints.rotation.y += dt * 0.22;
         this.ribbonPoints.rotation.y = this.mainPoints.rotation.y;
         this.baseRing.rotation.y -= dt * 0.15;
-        const s = 1.0 + beat * 0.025;
-        this.mainPoints.scale.lerp(new THREE.Vector3(s, s, s), 0.12);
+        let s = 1.0 + beat * 0.025;
+        if (this.treeHoldProgress > 0) {
+          s *= 1.0 - this.treeHoldProgress * 0.08 + Math.sin(time * 24) * 0.015 * this.treeHoldProgress;
+        }
+        this._vScale.set(s, s, s);
+        this.mainPoints.scale.lerp(this._vScale, 0.14);
         this.ribbonPoints.scale.copy(this.mainPoints.scale);
       } else if (this.state === 'HEART') {
         this.mainPoints.rotation.y += (0 - this.mainPoints.rotation.y) * 0.08;
         this.ribbonPoints.rotation.y = this.mainPoints.rotation.y;
         const pulse = 1.0 + Math.abs(Math.sin(time * 3.1)) * 0.1 + beat * 0.08;
-        this.mainPoints.scale.lerp(new THREE.Vector3(pulse, pulse, pulse), 0.15);
+        this._vScale.set(pulse, pulse, pulse);
+        this.mainPoints.scale.lerp(this._vScale, 0.15);
         this.ribbonPoints.scale.copy(this.mainPoints.scale);
       } else if (this.state === 'SNOWFLAKE') {
         this.mainPoints.rotation.y += dt * 0.35;
         this.ribbonPoints.rotation.y = this.mainPoints.rotation.y;
         const s = 1.0 + beat * 0.035;
-        this.mainPoints.scale.lerp(new THREE.Vector3(s, s, s), 0.12);
+        this._vScale.set(s, s, s);
+        this.mainPoints.scale.lerp(this._vScale, 0.12);
         this.ribbonPoints.scale.copy(this.mainPoints.scale);
       } else if (this.state === 'GIFTS') {
         this.mainPoints.rotation.y += (0 - this.mainPoints.rotation.y) * 0.08;
         this.ribbonPoints.rotation.y = this.mainPoints.rotation.y;
-        this.mainPoints.scale.lerp(new THREE.Vector3(1, 1, 1), 0.1);
+        this._vScale.set(1, 1, 1);
+        this.mainPoints.scale.lerp(this._vScale, 0.1);
         this.ribbonPoints.scale.set(1, 1, 1);
       } else {
         // EXPLODE / PHOTO
         this.mainPoints.rotation.y += dt * 0.08;
         this.ribbonPoints.rotation.y -= dt * 0.1;
-        this.mainPoints.scale.lerp(new THREE.Vector3(1, 1, 1), 0.1);
+        this._vScale.set(1, 1, 1);
+        this.mainPoints.scale.lerp(this._vScale, 0.1);
         this.ribbonPoints.scale.set(1, 1, 1);
       }
 
@@ -1516,10 +1788,30 @@
 
       if (isTree) {
         this.starGroup.rotation.y += dt * 0.9;
-        const starS = 1.0 + beat * 0.22 + Math.sin(time * 3.2) * 0.06;
+        const hoverStar = this.hoveredTarget === 'star' ? 1.16 : 1.0;
+        const starS = (1.0 + beat * 0.22 + Math.sin(time * 3.2) * 0.06) * hoverStar;
         this.starGroup.scale.set(starS, starS, starS);
         this.starFlare.material.rotation = time * 0.65;
         this.titleMesh.position.y = 63 + Math.sin(time * 1.5) * 0.8;
+      }
+
+      if (this.treeBaseGifts) {
+        if (isTree) {
+          this.treeBaseGifts.visible = true;
+          const hoverGift = this.hoveredTarget === 'base-gifts' ? 1.1 : 1.0;
+          this._vScale.set(hoverGift, hoverGift, hoverGift);
+          this.treeBaseGifts.scale.lerp(this._vScale, 0.14);
+          if (this.baseGiftsGlowMat) {
+            this.baseGiftsGlowMat.opacity =
+              (this.hoveredTarget === 'base-gifts' ? 0.92 : 0.56) + Math.sin(time * 3.0) * 0.12;
+          }
+        } else if (this.treeBaseGifts.visible) {
+          this._vScale.set(0, 0, 0);
+          this.treeBaseGifts.scale.lerp(this._vScale, 0.18);
+          if (this.treeBaseGifts.scale.x < 0.03) {
+            this.treeBaseGifts.visible = false;
+          }
+        }
       }
 
       if (this.state === 'HEART') {
@@ -1544,10 +1836,20 @@
 
     morphBuffer(points, targetArr, speed) {
       const pos = points.geometry.attributes.position.array;
+      let moved = false;
       for (let i = 0; i < pos.length; i++) {
-        pos[i] += (targetArr[i] - pos[i]) * speed;
+        const diff = targetArr[i] - pos[i];
+        if (diff > 0.002 || diff < -0.002) {
+          pos[i] += diff * speed;
+          moved = true;
+        } else if (diff !== 0) {
+          pos[i] = targetArr[i];
+          moved = true;
+        }
       }
-      points.geometry.attributes.position.needsUpdate = true;
+      if (moved) {
+        points.geometry.attributes.position.needsUpdate = true;
+      }
     }
 
     updatePhotos(time, dt) {
@@ -1572,7 +1874,8 @@
           const tierY = i % 2 === 0 ? 11.5 : -11.5;
           const y = tierY + Math.sin(time * 1.1 + i * 0.9) * 2.2;
 
-          mesh.position.lerp(new THREE.Vector3(x, y, z), 0.1);
+          this._vPos.set(x, y, z);
+          mesh.position.lerp(this._vPos, 0.1);
           mesh.lookAt(this.camera.position);
 
           if (z > maxZ) {
@@ -1582,10 +1885,12 @@
 
           const depthFactor = (z + orbitR) / (2 * orbitR); // 0..1
           const s = 0.72 + depthFactor * 0.56;
-          mesh.scale.lerp(new THREE.Vector3(s, s, s), 0.1);
+          this._vScale.set(s, s, s);
+          mesh.scale.lerp(this._vScale, 0.1);
         }
-        if (this.pinnedPhotoIndex === null) {
+        if (this.pinnedPhotoIndex === null && bestIdx !== this.selectedIndex) {
           this.selectedIndex = bestIdx;
+          this.syncVideoPlayback();
         }
       } else if (this.state === 'PHOTO') {
         const focusIdx = this.pinnedPhotoIndex !== null ? this.pinnedPhotoIndex : this.selectedIndex;
@@ -1606,13 +1911,18 @@
             const cardH = (aspect >= 1 ? 10.5 / aspect : 10.5) + 0.8;
             const zoomScale = Math.min(maxAllowedH / cardH, maxAllowedW / cardW, 2.65);
 
-            mesh.position.lerp(new THREE.Vector3(0, centerY, zoomZ), 0.14);
-            mesh.scale.lerp(new THREE.Vector3(zoomScale, zoomScale, zoomScale), 0.14);
+            this._vPos.set(0, centerY, zoomZ);
+            this._vScale.set(zoomScale, zoomScale, zoomScale);
+            mesh.position.lerp(this._vPos, 0.14);
+            mesh.scale.lerp(this._vScale, 0.14);
             mesh.rotation.x *= 0.82;
             mesh.rotation.y *= 0.82;
             mesh.rotation.z *= 0.82;
           } else {
-            mesh.scale.lerp(new THREE.Vector3(0.28, 0.28, 0.28), 0.1);
+            this._vPos.set(mesh.position.x, mesh.position.y, Math.min(mesh.position.z, -18));
+            this._vScale.set(0.22, 0.22, 0.22);
+            mesh.position.lerp(this._vPos, 0.14);
+            mesh.scale.lerp(this._vScale, 0.14);
           }
         }
       } else if (this.state === 'GIFTS') {
@@ -1621,16 +1931,19 @@
           const mesh = this.photoMeshes[i];
           if (!mesh.visible) continue;
           const side = i % 2 === 0 ? -1 : 1;
-          mesh.position.lerp(new THREE.Vector3(side * 125, mesh.position.y, -20), 0.1);
-          mesh.scale.lerp(new THREE.Vector3(0, 0, 0), 0.12);
+          this._vPos.set(side * 125, mesh.position.y, -20);
+          this._vScale.set(0, 0, 0);
+          mesh.position.lerp(this._vPos, 0.1);
+          mesh.scale.lerp(this._vScale, 0.12);
           if (mesh.scale.x < 0.03) mesh.visible = false;
         }
       } else {
         // TREE, HEART, SNOWFLAKE -> hide cleanly
+        this._vScale.set(0, 0, 0);
         for (let i = 0; i < count; i++) {
           const mesh = this.photoMeshes[i];
           if (!mesh.visible) continue;
-          mesh.scale.lerp(new THREE.Vector3(0, 0, 0), 0.14);
+          mesh.scale.lerp(this._vScale, 0.14);
           if (mesh.scale.x < 0.025) mesh.visible = false;
         }
       }
@@ -1641,7 +1954,8 @@
       if (show) {
         this.giftClusterGroup.visible = true;
         const targetS = this.isMobile ? 0.92 : 1.08;
-        this.giftClusterGroup.scale.lerp(new THREE.Vector3(targetS, targetS, targetS), 0.1);
+        this._vScale.set(targetS, targetS, targetS);
+        this.giftClusterGroup.scale.lerp(this._vScale, 0.1);
         this.giftClusterGroup.rotation.y = Math.sin(time * 0.45) * 0.22;
 
         // Hero box pull-up & burst lid animation
@@ -1671,7 +1985,8 @@
           env.rotation.z = Math.cos(time * 0.9 + env.userData.phase) * 0.08;
         }
       } else if (this.giftClusterGroup.visible) {
-        this.giftClusterGroup.scale.lerp(new THREE.Vector3(0, 0, 0), 0.16);
+        this._vScale.set(0, 0, 0);
+        this.giftClusterGroup.scale.lerp(this._vScale, 0.16);
         if (this.giftClusterGroup.scale.x < 0.025) {
           this.giftClusterGroup.visible = false;
         }
@@ -1695,10 +2010,78 @@
     }
 
     updateFireworks(dt) {
+      let emitted = false;
+
+      // 1. Advance rising rockets from bottom to apex, then explode
+      if (this.fwRockets && this.fwRockets.length > 0) {
+        for (let i = this.fwRockets.length - 1; i >= 0; i--) {
+          const r = this.fwRockets[i];
+          if (r.delay > 0) {
+            r.delay -= dt;
+            continue;
+          }
+
+          const stepDt = Math.min(dt, r.dur - r.elapsed);
+          r.x += r.vx * stepDt;
+          r.y += r.vy * stepDt - 0.5 * r.g * stepDt * stepDt;
+          r.vy -= r.g * stepDt;
+          r.elapsed += stepDt;
+
+          // Bright rising comet head
+          this.emitFwParticle(r.x, r.y, r.z, 0, 0, 0, this._fwHeadColor, 7.8, 0.09, 0.9, 0);
+
+          // Glowing golden ember trail behind rocket
+          const trailCount = this.isMobile ? 2 : 3;
+          for (let t = 0; t < trailCount; t++) {
+            const tc = this._fwTrailColors[t % this._fwTrailColors.length];
+            const jx = (Math.random() - 0.5) * 1.1;
+            const jy = -Math.random() * 1.6;
+            const jz = (Math.random() - 0.5) * 1.1;
+            this.emitFwParticle(
+              r.x + jx,
+              r.y + jy,
+              r.z + jz,
+              (Math.random() - 0.5) * 0.12,
+              -0.08 - Math.random() * 0.12,
+              (Math.random() - 0.5) * 0.12,
+              tc,
+              2.6 + Math.random() * 1.7,
+              0.26 + Math.random() * 0.2,
+              0.94,
+              0.008
+            );
+          }
+          emitted = true;
+
+          if (r.elapsed >= r.dur) {
+            // Core flash + dramatic spherical explosion at apex
+            for (let f = 0; f < 16; f++) {
+              this.emitFwParticle(
+                r.x + (Math.random() - 0.5) * 2.2,
+                r.y + (Math.random() - 0.5) * 2.2,
+                r.z + (Math.random() - 0.5) * 2.2,
+                (Math.random() - 0.5) * 0.35,
+                (Math.random() - 0.5) * 0.35,
+                (Math.random() - 0.5) * 0.35,
+                this._fwHeadColor,
+                7.2,
+                0.24,
+                0.92,
+                0.004
+              );
+            }
+            this._vPos.set(r.x, r.y, r.z);
+            this.spawnBurst(this._vPos, r.burstCount, r.palette, [0.55, 1.55], 0.06);
+            this.fwRockets.splice(i, 1);
+          }
+        }
+      }
+
+      // 2. Integrate all live firework particles
       const pos = this.fwPoints.geometry.attributes.position.array;
       const sizes = this.fwPoints.geometry.attributes.aSize.array;
       const step = dt * 60;
-      let anyAlive = false;
+      let anyAlive = emitted;
 
       for (let i = 0; i < this.fwPoolSize; i++) {
         if (this.fwLife[i] <= 0) continue;
@@ -1709,17 +2092,20 @@
           sizes[i] = 0;
           pos[i3 + 1] = -9999;
         } else {
+          const drag = this.fwDrag[i];
+          const grav = this.fwGravity[i];
           pos[i3] += this.fwVel[i3] * step;
           pos[i3 + 1] += this.fwVel[i3 + 1] * step;
           pos[i3 + 2] += this.fwVel[i3 + 2] * step;
-          this.fwVel[i3] *= 0.972;
-          this.fwVel[i3 + 1] = this.fwVel[i3 + 1] * 0.972 - 0.014 * step;
-          this.fwVel[i3 + 2] *= 0.972;
-          sizes[i] = 4.6 * (this.fwLife[i] / this.fwMaxLife[i]);
+          this.fwVel[i3] *= drag;
+          this.fwVel[i3 + 1] = this.fwVel[i3 + 1] * drag - grav * step;
+          this.fwVel[i3 + 2] *= drag;
+          sizes[i] = this.fwBaseSize[i] * (this.fwLife[i] / this.fwMaxLife[i]);
         }
       }
       if (anyAlive) {
         this.fwPoints.geometry.attributes.position.needsUpdate = true;
+        this.fwPoints.geometry.attributes.aColor.needsUpdate = true;
         this.fwPoints.geometry.attributes.aSize.needsUpdate = true;
       }
     }

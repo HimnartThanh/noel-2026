@@ -44,7 +44,6 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   user-select: none;
-  touch-action: none;
 }
 
 button {
@@ -85,6 +84,11 @@ button:active {
   width: 100vw;
   height: 100vh;
   z-index: 1;
+  touch-action: none;
+}
+
+#canvas-container.clickable {
+  cursor: pointer;
 }
 
 #canvas-container canvas {
@@ -424,14 +428,14 @@ button:active {
 
 #gift-prompt {
   position: absolute;
-  bottom: 94px;
+  bottom: 36px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  pointer-events: auto;
+  pointer-events: none;
   z-index: 45;
   max-width: calc(100vw - 24px);
 }
@@ -573,10 +577,251 @@ button:active {
   border-radius: var(--radius-pill);
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   color: var(--text-secondary);
   font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+  max-width: calc(100vw - 24px);
+}
+
+/* Prominent Letter HUD Pill */
+.letter-hud-pill {
+  background: rgba(255, 214, 231, 0.14);
+  border-color: rgba(255, 198, 222, 0.55);
+  color: #ffeaf3;
+}
+
+.letter-hud-pill:hover {
+  background: rgba(255, 214, 231, 0.24);
+  border-color: #ffd6e7;
+}
+
+.letter-hud-pill.unread {
+  box-shadow: var(--shadow-soft), 0 0 20px rgba(255, 182, 212, 0.42);
+  animation: letterSoftPulse 2.4s ease-in-out infinite;
+}
+
+@keyframes letterSoftPulse {
+  0%, 100% { border-color: rgba(255, 198, 222, 0.52); }
+  50% { border-color: rgba(255, 232, 173, 0.95); }
+}
+
+/* Camera 3-Step Mini Quest */
+#cam-quest {
+  position: absolute;
+  top: 222px;
+  right: 16px;
+  width: 196px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-soft);
+  pointer-events: auto;
+  z-index: 44;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+
+.cam-quest-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold-bright);
+  margin-bottom: 8px;
+}
+
+.cam-quest-close {
+  min-width: 28px;
+  min-height: 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: var(--text-muted);
+}
+
+.cam-quest-close:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.cam-quest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cam-quest-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.quest-check {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(242, 207, 126, 0.55);
+  flex-shrink: 0;
+  position: relative;
+}
+
+.cam-quest-item.done {
+  color: #86efac;
+  text-decoration: line-through;
+  opacity: 0.85;
+}
+
+.cam-quest-item.done .quest-check {
+  border-color: #4ade80;
+  background: #22c55e;
+}
+
+.cam-quest-item.done .quest-check::after {
+  content: '';
+  position: absolute;
+  left: 3.5px;
+  top: 1px;
+  width: 4px;
+  height: 7px;
+  border: solid #05140a;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+/* Photo Lightbox Navigation Bar */
+#photo-nav-bar {
+  position: absolute;
+  bottom: 82px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border-hover);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--shadow-soft), var(--shadow-gold);
+  pointer-events: auto;
+  z-index: 46;
+}
+
+.photo-nav-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--gold-bright);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.photo-nav-btn:hover {
+  background: rgba(242, 207, 126, 0.18);
+}
+
+.photo-counter {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+.photo-exit-btn {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--gold-bright);
+  background: rgba(242, 207, 126, 0.12);
+  border: 1px solid rgba(242, 207, 126, 0.35);
+}
+
+.photo-exit-btn:hover {
+  background: rgba(242, 207, 126, 0.24);
+}
+
+/* One-Time Whisper Hint */
+.whisper-hint {
+  position: absolute;
+  bottom: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 13px;
+  font-style: italic;
+  letter-spacing: 0.04em;
+  color: rgba(248, 245, 239, 0.58);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85);
   pointer-events: none;
   white-space: nowrap;
+  z-index: 42;
+  opacity: 0;
+  transition: opacity 0.8s ease;
+}
+
+.whisper-hint.visible {
+  opacity: 1;
+}
+
+/* Minimal Edge Arrows in PHOTO Mode */
+#photo-edge-nav {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 46;
+}
+
+.photo-edge-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(10, 11, 18, 0.52);
+  border: 1px solid rgba(242, 207, 126, 0.34);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--gold-bright);
+  pointer-events: auto;
+  box-shadow: var(--shadow-soft);
+}
+
+.photo-edge-btn:hover {
+  background: rgba(242, 207, 126, 0.2);
+  border-color: var(--gold-bright);
+}
+
+.photo-edge-left {
+  left: 16px;
+}
+
+.photo-edge-right {
+  right: 16px;
+}
+
+/* Guide Section Headings */
+.guide-section-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gold);
+  padding: 6px 4px 2px;
 }
 
 #copyright {
@@ -624,7 +869,7 @@ button:active {
    PASTEL TICKET-STUB VOUCHER MODAL (MATCHING REFERENCE DESIGN)
    ============================================================================ */
 
-.modal-backdrop {
+  .modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: 150;
@@ -637,6 +882,7 @@ button:active {
   -webkit-backdrop-filter: blur(10px);
   animation: fadeIn 0.25s ease;
   overflow-y: auto;
+  touch-action: pan-y pinch-zoom;
 }
 
 @keyframes fadeIn {
@@ -996,7 +1242,7 @@ button:active {
   padding: 16px 30px 22px;
   border-top: 1px solid rgba(184, 29, 44, 0.12);
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   background: rgba(255, 232, 214, 0.32);
 }
@@ -1006,6 +1252,25 @@ button:active {
   font-weight: 600;
   letter-spacing: 0.06em;
   color: #845966;
+}
+
+.letter-signature-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.letter-paw-stamp {
+  width: 38px;
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform: rotate(-14deg);
+  opacity: 0.88;
+  mix-blend-mode: multiply;
+  filter: drop-shadow(0 1px 1px rgba(184, 29, 44, 0.18));
+  flex-shrink: 0;
 }
 
 .letter-signature {
@@ -1274,6 +1539,32 @@ button:active {
 
   #gift-prompt {
     bottom: 78px;
+  }
+
+  #photo-hint {
+    bottom: 74px;
+    font-size: 11.5px;
+    padding: 6px 12px;
+  }
+
+  #photo-nav-bar {
+    bottom: 74px;
+  }
+
+  #cam-quest {
+    top: 184px;
+    right: 10px;
+    width: 172px;
+    padding: 8px 10px;
+  }
+
+  .letter-hud-label {
+    display: none;
+  }
+
+  .letter-hud-pill {
+    width: 44px;
+    padding: 0;
   }
 
   .start-card {
