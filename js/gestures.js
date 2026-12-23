@@ -395,9 +395,9 @@
         this.resetPinch();
       }
 
-      // 2. THUMBS UP -> SNOWFLAKE
+      // 2. THUMBS UP -> PORTRAIT (SNOWFLAKE state slot)
       if (a.thumbUp && a.fourCount === 0) {
-        this.onStatus('Ngón cái • Bông tuyết');
+        this.onStatus('Ngón cái • Chân dung');
         if (this.confirmGesture('SNOWFLAKE', 5)) {
           this.onState('SNOWFLAKE');
         }

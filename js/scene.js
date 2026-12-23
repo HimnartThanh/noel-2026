@@ -12,6 +12,8 @@
     uniform float uTime;
     uniform float uPixelRatio;
     uniform float uBeat;
+    uniform float uPortrait;
+    uniform float uPortraitDotSize;
 
     varying vec3 vColor;
     varying float vKind;
@@ -23,18 +25,22 @@
 
       float speed = (aKind > 1.5) ? 3.2 : ((aKind > 0.5) ? 7.5 : 4.2);
       float tw = 0.68 + 0.32 * sin(uTime * speed + aPhase);
-      vTwinkle = tw + uBeat * 0.45;
+      float normalTw = tw + uBeat * 0.45;
+      float portraitTw = 0.94 + 0.06 * sin(uTime * 2.4 + aPhase);
+      vTwinkle = mix(normalTw, portraitTw, uPortrait);
 
       vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
       float dist = max(12.0, -mvPosition.z);
       float beatScale = 1.0 + uBeat * ((aKind > 0.5) ? 0.32 : 0.14);
-      gl_PointSize = clamp(aSize * beatScale * uPixelRatio * (270.0 / dist), 1.5, 92.0);
+      float effectiveSize = mix(aSize * beatScale, uPortraitDotSize, uPortrait);
+      gl_PointSize = clamp(effectiveSize * uPixelRatio * (270.0 / dist), 1.5, 92.0);
       gl_Position = projectionMatrix * mvPosition;
     }
   `;
 
   const FRAGMENT_SHADER = `
     uniform float uOpacity;
+    uniform float uPortrait;
 
     varying vec3 vColor;
     varying float vKind;
@@ -70,7 +76,12 @@
         col = mix(vColor, vec3(1.0, 0.97, 0.92), spec * 0.85);
       }
 
-      gl_FragColor = vec4(col * vTwinkle, alpha * uOpacity);
+      // Portrait mode: clean soft glowing dot keeping true RGB photo fidelity
+      float pAlpha = smoothstep(0.5, 0.12, d) * 0.94;
+      vec3 pCol = vColor * vTwinkle;
+      vec3 normalCol = col * vTwinkle;
+
+      gl_FragColor = vec4(mix(normalCol, pCol, uPortrait), mix(alpha, pAlpha, uPortrait) * uOpacity);
     }
   `;
 
@@ -190,6 +201,9 @@
       this.activeVideoMesh = null;
       this.hoveredTarget = null;
       this.treeHoldProgress = 0;
+      this.portraitBlend = 0;
+      this.portraitReady = false;
+      this.portraitColors = null;
 
       this.initRenderer();
       this.initLights();
@@ -197,6 +211,7 @@
       this.initSnow();
       this.initMainParticles();
       this.initRibbonParticles();
+      this.initPortraitTargets();
       this.initBaseRing();
       this.initStarTopper();
       this.initTitles();
@@ -497,9 +512,11 @@
         fragmentShader: FRAGMENT_SHADER,
         uniforms: {
           uTime: { value: 0 },
-          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2) },
           uBeat: { value: 0 },
-          uOpacity: { value: 1.0 }
+          uOpacity: { value: 1.0 },
+          uPortrait: { value: 0.0 },
+          uPortraitDotSize: { value: this.isMobile ? 5.6 : 4.2 }
         },
         transparent: true,
         depthWrite: false,
@@ -602,9 +619,11 @@
         fragmentShader: FRAGMENT_SHADER,
         uniforms: {
           uTime: { value: 0 },
-          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2) },
           uBeat: { value: 0 },
-          uOpacity: { value: 0.95 }
+          uOpacity: { value: 0.95 },
+          uPortrait: { value: 0.0 },
+          uPortraitDotSize: { value: 2.8 }
         },
         transparent: true,
         depthWrite: false,
@@ -614,6 +633,126 @@
       this.ribbonPoints = new THREE.Points(geo, this.ribbonMat);
       this.scene.add(this.ribbonPoints);
       this.applyColorsToRibbon();
+    }
+
+    // ========================================================================
+    // FULL-COLOR RGB PORTRAIT PARTICLE SAMPLER
+    // ========================================================================
+    initPortraitTargets() {
+      const portraitSrc = this.config.portraitImage;
+      if (!portraitSrc) return;
+
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const count = this.counts.main;
+          const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+          const pH = 74;
+          const pW = pH * aspect;
+
+          // Structured grid matching portrait aspect ratio for crisp, warm recognition
+          const cols = Math.round(Math.sqrt(count * aspect));
+          const rows = Math.max(1, Math.floor(count / cols));
+
+          const canvas = document.createElement('canvas');
+          canvas.width = cols;
+          canvas.height = rows;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, cols, rows);
+          const data = ctx.getImageData(0, 0, cols, rows).data;
+
+          const pTargets = new Float32Array(count * 3);
+          const pColors = new Float32Array(count * 3);
+
+          let idx = 0;
+          for (let r = 0; r < rows && idx < count; r++) {
+            for (let c = 0; c < cols && idx < count; c++) {
+              const pIdx = (r * cols + c) * 4;
+              const cr = data[pIdx] / 255;
+              const cg = data[pIdx + 1] / 255;
+              const cb = data[pIdx + 2] / 255;
+              const lum = 0.299 * cr + 0.587 * cg + 0.114 * cb;
+
+              const u = (c + 0.5) / cols - 0.5;
+              const v = 0.5 - (r + 0.5) / rows;
+              const jx = (Math.random() - 0.5) * (pW / cols) * 0.2;
+              const jy = (Math.random() - 0.5) * (pH / rows) * 0.2;
+
+              const i3 = idx * 3;
+              pTargets[i3] = u * pW + jx;
+              pTargets[i3 + 1] = v * pH + 3 + jy;
+              pTargets[i3 + 2] = (lum - 0.45) * 5.8;
+
+              pColors[i3] = cr;
+              pColors[i3 + 1] = cg;
+              pColors[i3 + 2] = cb;
+              idx++;
+            }
+          }
+
+          // Scatter remaining particles gently around the golden border
+          for (; idx < count; idx++) {
+            const i3 = idx * 3;
+            const side = idx % 4;
+            const frac = Math.random() - 0.5;
+            if (side === 0) {
+              pTargets[i3] = frac * (pW + 4);
+              pTargets[i3 + 1] = pH * 0.5 + 3 + Math.random() * 2.2;
+            } else if (side === 1) {
+              pTargets[i3] = frac * (pW + 4);
+              pTargets[i3 + 1] = -pH * 0.5 + 3 - Math.random() * 2.2;
+            } else if (side === 2) {
+              pTargets[i3] = -pW * 0.5 - Math.random() * 2.2;
+              pTargets[i3 + 1] = frac * (pH + 4) + 3;
+            } else {
+              pTargets[i3] = pW * 0.5 + Math.random() * 2.2;
+              pTargets[i3 + 1] = frac * (pH + 4) + 3;
+            }
+            pTargets[i3 + 2] = (Math.random() - 0.5) * 3;
+            pColors[i3] = 0.98;
+            pColors[i3 + 1] = 0.88;
+            pColors[i3 + 2] = 0.65;
+          }
+
+          this.mainTargets.snowflake = pTargets;
+          this.portraitColors = pColors;
+
+          // Update ribbonPoints snowflake target into a glowing rectangular frame
+          const rCount = this.counts.ribbon;
+          const rTargets = new Float32Array(rCount * 3);
+          const halfW = pW * 0.5 + 2.0;
+          const halfH = pH * 0.5 + 2.0;
+          const perim = 4 * (halfW + halfH);
+          for (let i = 0; i < rCount; i++) {
+            const d = (i / rCount) * perim;
+            let fx = 0;
+            let fy = 0;
+            if (d < 2 * halfW) {
+              fx = -halfW + d;
+              fy = halfH;
+            } else if (d < 2 * halfW + 2 * halfH) {
+              fx = halfW;
+              fy = halfH - (d - 2 * halfW);
+            } else if (d < 4 * halfW + 2 * halfH) {
+              fx = halfW - (d - (2 * halfW + 2 * halfH));
+              fy = -halfH;
+            } else {
+              fx = -halfW;
+              fy = -halfH + (d - (4 * halfW + 2 * halfH));
+            }
+            const i3 = i * 3;
+            rTargets[i3] = fx + (Math.random() - 0.5) * 0.6;
+            rTargets[i3 + 1] = fy + 3 + (Math.random() - 0.5) * 0.6;
+            rTargets[i3 + 2] = 1.0 + (Math.random() - 0.5) * 1.4;
+          }
+          this.ribbonTargets.snowflake = rTargets;
+          this.portraitReady = true;
+        } catch (err) {
+          console.warn('Portrait sampling failed:', err);
+        }
+      };
+      img.src = portraitSrc;
     }
 
     // ========================================================================
@@ -653,9 +792,11 @@
         fragmentShader: FRAGMENT_SHADER,
         uniforms: {
           uTime: { value: 0 },
-          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2) },
           uBeat: { value: 0 },
-          uOpacity: { value: 0.7 }
+          uOpacity: { value: 0.7 },
+          uPortrait: { value: 0.0 },
+          uPortraitDotSize: { value: 2.8 }
         },
         transparent: true,
         depthWrite: false,
@@ -1271,7 +1412,9 @@
           uTime: { value: 0 },
           uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2) },
           uBeat: { value: 0 },
-          uOpacity: { value: 1.0 }
+          uOpacity: { value: 1.0 },
+          uPortrait: { value: 0.0 },
+          uPortraitDotSize: { value: 4.0 }
         },
         transparent: true,
         depthWrite: false,
@@ -1410,9 +1553,11 @@
         fragmentShader: FRAGMENT_SHADER,
         uniforms: {
           uTime: { value: 0 },
-          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2) },
           uBeat: { value: 0 },
-          uOpacity: { value: 1.0 }
+          uOpacity: { value: 1.0 },
+          uPortrait: { value: 0.0 },
+          uPortraitDotSize: { value: 4.0 }
         },
         transparent: true,
         depthWrite: false,
@@ -1652,13 +1797,21 @@
       const p = this.currColors.primary;
       const s = this.currColors.secondary;
       const r = this.currColors.ribbon;
+      const pb = this.portraitReady && this.portraitColors ? this.portraitBlend : 0;
+      const pc = this.portraitColors;
       for (let i = 0; i < count; i++) {
         const i3 = i * 3;
         const role = this.mainRoles[i];
         const src = role === 2 ? s : role === 1 ? r : p;
-        col[i3] = src.r;
-        col[i3 + 1] = src.g;
-        col[i3 + 2] = src.b;
+        if (pb > 0.001) {
+          col[i3] = src.r * (1 - pb) + pc[i3] * pb;
+          col[i3 + 1] = src.g * (1 - pb) + pc[i3 + 1] * pb;
+          col[i3 + 2] = src.b * (1 - pb) + pc[i3 + 2] * pb;
+        } else {
+          col[i3] = src.r;
+          col[i3 + 1] = src.g;
+          col[i3 + 2] = src.b;
+        }
       }
       this.mainPoints.geometry.attributes.aColor.needsUpdate = true;
     }
@@ -1692,24 +1845,43 @@
       const beat = audioData ? audioData.beat : 0;
       this.beatValue = beat;
 
-      // 1. Smoothly interpolate theme colors
-      if (this.colorDirty) {
-        const lerpRate = Math.min(1, dt * 4.5);
-        let diff = 0;
-        for (const key of ['primary', 'secondary', 'ribbon', 'star', 'fog']) {
-          this.currColors[key].lerp(this.targetColors[key], lerpRate);
-          diff +=
-            Math.abs(this.currColors[key].r - this.targetColors[key].r) +
-            Math.abs(this.currColors[key].g - this.targetColors[key].g) +
-            Math.abs(this.currColors[key].b - this.targetColors[key].b);
+      // 1. Smoothly interpolate theme colors (and morph to portrait RGB in SNOWFLAKE mode)
+      const wantPortrait = this.state === 'SNOWFLAKE' && this.portraitReady;
+      const targetBlend = wantPortrait ? 1.0 : 0.0;
+      const prevBlend = this.portraitBlend;
+      this.portraitBlend += (targetBlend - this.portraitBlend) * Math.min(1, dt * 4.2);
+      if (Math.abs(targetBlend - this.portraitBlend) < 0.004) {
+        this.portraitBlend = targetBlend;
+      }
+      const portraitChanged = Math.abs(this.portraitBlend - prevBlend) > 0.0005;
+
+      // Switch blending so photo portrait keeps natural warm colors instead of blowing out to white
+      const desiredBlending = this.portraitBlend > 0.35 ? THREE.NormalBlending : THREE.AdditiveBlending;
+      if (this.mainMat.blending !== desiredBlending) {
+        this.mainMat.blending = desiredBlending;
+        this.mainMat.needsUpdate = true;
+      }
+      this.mainMat.uniforms.uPortrait.value = this.portraitBlend;
+
+      if (this.colorDirty || portraitChanged) {
+        if (this.colorDirty) {
+          const lerpRate = Math.min(1, dt * 4.5);
+          let diff = 0;
+          for (const key of ['primary', 'secondary', 'ribbon', 'star', 'fog']) {
+            this.currColors[key].lerp(this.targetColors[key], lerpRate);
+            diff +=
+              Math.abs(this.currColors[key].r - this.targetColors[key].r) +
+              Math.abs(this.currColors[key].g - this.targetColors[key].g) +
+              Math.abs(this.currColors[key].b - this.targetColors[key].b);
+          }
+          this.applyColorsToRibbon();
+          this.starCoreMat.color.copy(this.currColors.star);
+          this.starHaloMat.color.copy(this.currColors.star);
+          this.scene.background.copy(this.currColors.fog);
+          this.scene.fog.color.copy(this.currColors.fog);
+          if (diff < 0.008) this.colorDirty = false;
         }
         this.applyColorsToMain();
-        this.applyColorsToRibbon();
-        this.starCoreMat.color.copy(this.currColors.star);
-        this.starHaloMat.color.copy(this.currColors.star);
-        this.scene.background.copy(this.currColors.fog);
-        this.scene.fog.color.copy(this.currColors.fog);
-        if (diff < 0.008) this.colorDirty = false;
       }
 
       // Update shader uniforms
@@ -1758,9 +1930,10 @@
         this.mainPoints.scale.lerp(this._vScale, 0.15);
         this.ribbonPoints.scale.copy(this.mainPoints.scale);
       } else if (this.state === 'SNOWFLAKE') {
-        this.mainPoints.rotation.y += dt * 0.35;
+        const targetRotY = this.portraitReady ? Math.sin(time * 0.6) * 0.1 : this.mainPoints.rotation.y + dt * 0.35;
+        this.mainPoints.rotation.y += (targetRotY - this.mainPoints.rotation.y) * (this.portraitReady ? 0.1 : 1.0);
         this.ribbonPoints.rotation.y = this.mainPoints.rotation.y;
-        const s = 1.0 + beat * 0.035;
+        const s = 1.0 + beat * (this.portraitReady ? 0.015 : 0.035);
         this._vScale.set(s, s, s);
         this.mainPoints.scale.lerp(this._vScale, 0.12);
         this.ribbonPoints.scale.copy(this.mainPoints.scale);

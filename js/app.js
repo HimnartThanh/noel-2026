@@ -12,7 +12,7 @@
     PHOTO: 'Xem Cận Cảnh',
     GIFTS: 'Đống Quà & Thư Gửi Meow',
     HEART: 'Trái Tim Yêu Thương',
-    SNOWFLAKE: 'Bông Tuyết Khổng Lồ'
+    SNOWFLAKE: 'Bức Chân Dung Bí Mật'
   };
 
   function shuffleArray(arr) {

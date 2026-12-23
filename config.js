@@ -9,6 +9,7 @@
 window.NOEL_CONFIG = {
   title: 'MERRY CHRISTMAS',
   heartText: 'I LOVE YOU',
+  portraitImage: './photos/portrait.webp',
   copyright: 'Gâu gửi Meow • Noel 2026',
 
   // ==========================================================================
